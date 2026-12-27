@@ -1,0 +1,214 @@
+name: Verify strftime NUL (with fix)
+on:
+  push:
+    branches:
+      - ci/strftime-nul
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    env:
+      LDFLAGS: -s
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake autoconf libtool
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure \
+            --disable-docs \
+            --with-oniguruma=builtin \
+            --enable-static \
+            --enable-all-static \
+            CFLAGS="-O2 -pthread -fstack-protector-all"
+          make -j"$(nproc)"
+      - name: Test
+        run: |
+          make check VERBOSE=yes
+          git diff --exit-code
+      - name: Upload Test Logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-logs-linux
+          retention-days: 7
+          path: |
+            test-suite.log
+            tests/*.log
+
+  valgrind:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake autoconf libtool valgrind
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure \
+            --disable-docs \
+            --enable-valgrind \
+            --with-oniguruma=builtin
+          make -j"$(nproc)"
+      - name: Test
+        run: |
+          make check VERBOSE=yes
+          git diff --exit-code
+      - name: Upload Test Logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-logs-valgrind
+          retention-days: 7
+          path: |
+            test-suite.log
+            tests/*.log
+
+  asan-ubsan:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake autoconf libtool
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure \
+            --disable-docs \
+            --enable-asan \
+            --enable-ubsan \
+            --with-oniguruma=builtin \
+            CFLAGS="-O2 -g -fno-omit-frame-pointer"
+          make -j"$(nproc)"
+      - name: Test
+        run: |
+          make check VERBOSE=yes
+          git diff --exit-code
+      - name: Upload Test Logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-logs-asan-ubsan
+          retention-days: 7
+          path: |
+            test-suite.log
+            tests/*.log
+
+  macos:
+    runs-on: macos-15
+    env:
+      LDFLAGS: -dead_strip
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - name: Install packages
+        run: |
+          brew update || brew update-reset
+          brew install autoconf automake libtool
+      - name: Set CC
+        run: |
+          echo "CC=clang -target arm64-apple-macos14" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure \
+            --host="arm64-apple-macos14" \
+            --disable-docs \
+            --with-oniguruma=builtin \
+            --disable-shared \
+            --enable-static \
+            --enable-all-static \
+            CFLAGS="-O2 -pthread -fstack-protector-all"
+          make -j"$(sysctl -n hw.logicalcpu)"
+          strip ./jq
+      - name: Test
+        run: |
+          make check VERBOSE=yes
+          git diff --exit-code
+      - name: Upload Test Logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-logs-macos
+          retention-days: 7
+          path: |
+            test-suite.log
+            tests/*.log
+
+  windows:
+    runs-on: windows-2022
+    env:
+      LDFLAGS: -s
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Prepare git config
+        run: git config --system core.autocrlf false
+        shell: bash
+      - name: Clone repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - uses: msys2/setup-msys2@v2.35.0
+        with:
+          update: true
+          msystem: UCRT64
+          install: >-
+            base-devel
+            git
+            autoconf
+            automake
+            libtool
+          pacboy: >-
+            toolchain:p
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure \
+            --disable-docs \
+            --with-oniguruma=builtin \
+            --disable-shared \
+            --enable-static \
+            --enable-all-static \
+            CFLAGS="-O2 -pthread -fstack-protector-all -Wl,--stack,8388608"
+          make -j$(nproc)
+      - name: Test
+        run: |
+          make check VERBOSE=yes
+          git diff --exit-code
+      - name: Test long Windows paths
+        shell: pwsh
+        run: |
+          Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1
+          ./tests/long-paths.ps1 -Jq ./jq.exe
+      - name: Upload Test Logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-logs-windows
+          retention-days: 7
+          path: |
+            test-suite.log
+            tests/*.log
