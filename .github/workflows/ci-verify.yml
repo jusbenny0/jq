@@ -1,0 +1,47 @@
+name: Verify strftime NUL (ASan+UBSan)
+on:
+  push:
+    branches:
+      - ci/strftime-nul-asan
+
+permissions:
+  contents: read
+
+jobs:
+  asan-ubsan:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: true
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake autoconf libtool
+      - name: Build
+        run: |
+          autoreconf -i
+          ./configure \
+            --disable-docs \
+            --enable-asan \
+            --enable-ubsan \
+            --with-oniguruma=builtin \
+            CFLAGS="-O2 -g -fno-omit-frame-pointer"
+          make -j"$(nproc)"
+      - name: Test jqtest with LeakSanitizer
+        run: |
+          ASAN_OPTIONS=detect_leaks=1 make check TESTS=tests/jqtest VERBOSE=yes
+      - name: Test full make check with ASan and UBSan
+        run: |
+          ASAN_OPTIONS=detect_leaks=0 make check VERBOSE=yes
+          git diff --exit-code
+      - name: Upload Test Logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-logs-asan-ubsan-clean
+          retention-days: 7
+          path: |
+            test-suite.log
+            tests/*.log
